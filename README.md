@@ -33,12 +33,12 @@ enum ResourceType {
 
 let lock = DeclarativeLock::<ResourceType>::new();
 
-// Declare intent to lock Database
-let guard = lock.declare(&[ResourceType::Database]).unwrap();
-
 // Create two lockers for different resources sharing the same identifier
 let db_locker = DeclarativeLocker::new(&lock, ResourceType::Database, db_instance);
 let cache_locker = DeclarativeLocker::new(&lock, ResourceType::Database, cache_instance);
+
+// Declare intent to lock Database
+let guard = lock.declare(&[ResourceType::Database]).unwrap();
 
 // Both lockers will enforce mutual exclusion on the underlying Database resource
 let db_guard = db_locker.lock().unwrap();

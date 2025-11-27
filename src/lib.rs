@@ -319,7 +319,6 @@ impl<'a, E: Eq + Hash + Clone + Debug, R> Drop for LockGuard<'a, E, R> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
     use std::thread;
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -377,12 +376,12 @@ mod tests {
 
     #[test]
     fn test_multithreaded_declaration_and_locking() {
-        let lock = Arc::new(DeclarativeLock::<ResourceType>::new());
-        let locker = Arc::new(DeclarativeLocker::new(&lock, ResourceType::Bar, 999));
+        let lock = DeclarativeLock::<ResourceType>::new();
+        let locker = DeclarativeLocker::new(&lock, ResourceType::Bar, 999);
 
         let handle = {
-            let lock = Arc::clone(&lock);
-            let locker = Arc::clone(&locker);
+            let lock = lock.clone();
+            let locker = locker.clone();
             thread::spawn(move || {
                 let guard = lock.declare(&[ResourceType::Bar]).unwrap();
                 let g = locker.lock().unwrap();
@@ -401,10 +400,10 @@ mod tests {
     #[test]
     fn test_declare_conflict_waits() {
         use std::sync::{Arc, Barrier};
-        let lock = Arc::new(DeclarativeLock::<ResourceType>::new());
+        let lock = DeclarativeLock::<ResourceType>::new();
         let barrier = Arc::new(Barrier::new(2));
 
-        let lock1 = Arc::clone(&lock);
+        let lock1 = lock.clone();
         let barrier1 = Arc::clone(&barrier);
         let t1 = thread::spawn(move || {
             let _guard = lock1.declare(&[ResourceType::Foo]).unwrap();
@@ -413,7 +412,7 @@ mod tests {
             // guard dropped here
         });
 
-        let lock2 = Arc::clone(&lock);
+        let lock2 = lock.clone();
         let barrier2 = Arc::clone(&barrier);
         let t2 = thread::spawn(move || {
             barrier2.wait();
