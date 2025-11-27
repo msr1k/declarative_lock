@@ -1,10 +1,10 @@
-# declarative_locker
+# declarative_lock
 
 A thread-aware, deadlock-free resource locking manager for Rust.
 
 ## Overview
 
-`declarative_locker` enforces **declaration-before-locking** for resources, guaranteeing deadlock freedom in concurrent environments. By requiring threads to explicitly declare which resources they intend to lock before acquiring any locks, this crate prevents deadlocks caused by lock acquisition order across threads and detects double-locking of the same resource within a single thread.
+`declarative_lock` enforces **declaration-before-locking** for resources, guaranteeing deadlock freedom in concurrent environments. By requiring threads to explicitly declare which resources they intend to lock before acquiring any locks, this crate prevents deadlocks caused by lock acquisition order across threads and detects double-locking of the same resource within a single thread.
 
 ## Features
 

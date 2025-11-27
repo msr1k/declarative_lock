@@ -20,6 +20,7 @@ use std::thread::ThreadId;
 use std::fmt::Debug;
 use std::hash::Hash;
 use std::ops::Deref;
+use std::fmt;
 
 /// 
 /// A thread-aware lock manager for declarative resource locking.
@@ -84,12 +85,12 @@ impl<E: Eq + Hash + Clone + Debug> DeclarativeLock<E> {
     /// # Returns
     /// - `DeclarationGuard<E>`: A guard that keeps the resources declared for the current thread.
     ///
-    pub fn declare(&self, resources: &[E]) -> Result<DeclarationGuard<E>, &'static str> {
+    pub fn declare(&self, resources: &[E]) -> Result<DeclarationGuard<E>, DeclareError> {
         let tid = std::thread::current().id();
         let mut declared = self.core.declared.lock().unwrap();
 
         if !declared.get(&tid).is_none() {
-            return Err("Declared already in this thread")
+            return Err(DeclareError::AlreadyDeclared)
         }
 
         let is_declared_by_other_context = |declared: &MutexGuard<'_, HashMap<ThreadId, HashSet<E>>>| -> bool {
@@ -132,6 +133,23 @@ impl<E: Eq + Hash + Clone + Debug> DeclarativeLock<E> {
     }
 }
 
+///
+/// Errors that can occur when declaring resources with `DeclarativeLock`.
+///
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeclareError {
+    AlreadyDeclared,
+}
+
+impl fmt::Display for DeclareError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DeclareError::AlreadyDeclared => write!(f, "Resources have already been declared for this thread"),
+        }
+    }
+}
+
+impl std::error::Error for DeclareError {}
 /// 
 /// A guard that represents a successful declaration of resources in the `DeclarativeLock`.
 ///
@@ -246,14 +264,14 @@ impl<E: Eq + Hash + Clone + Debug, R> DeclarativeLocker<E, R> {
     /// // Use the locked resource via guard
     /// ```
     ///
-    pub fn lock(&self) -> Result<LockGuard<'_, E, R>, &'static str> {
+    pub fn lock(&self) -> Result<LockGuard<'_, E, R>, LockError> {
 
         // Prevents locking if the resource has not been declared.
         //
         // This check ensures that only declared resources can be locked, helping to avoid
         // accidental access or modification of undeclared resources.
         if !self.core.is_declared(&self.resource_type) {
-            return Err("Not declared")
+            return Err(LockError::NotDeclared)
         }
 
         // Ensures that a resource cannot be locked more than once simultaneously.
@@ -262,7 +280,7 @@ impl<E: Eq + Hash + Clone + Debug, R> DeclarativeLocker<E, R> {
         // by making sure that the same resource is not locked multiple times at once.
         use std::collections::hash_map::Entry;
         match self.core.counter.lock().unwrap().entry(self.resource_type.clone()) {
-            Entry::Occupied(e) if *e.get() != 0 => return Err("Already Locked"),
+            Entry::Occupied(e) if *e.get() != 0 => return Err(LockError::AlreadyLocked),
             Entry::Occupied(mut e) => { e.insert(1); },
             Entry::Vacant(e) => { e.insert(1); },
         }
@@ -273,7 +291,7 @@ impl<E: Eq + Hash + Clone + Debug, R> DeclarativeLocker<E, R> {
         // and ensures proper cleanup when dropped.
         //
         // In general, if all previous checks have passed, lock acquisition should not fail.
-        let guard = self.resource.lock().map_err(|_| "Lock failed")?;
+        let guard = self.resource.lock().map_err(|_| LockError::LockFailed)?;
         Ok(LockGuard {
             guard,
             resource_type: self.resource_type.clone(),
@@ -281,6 +299,29 @@ impl<E: Eq + Hash + Clone + Debug, R> DeclarativeLocker<E, R> {
         })
     }
 }
+
+/// Errors that can occur when locking a resource with `DeclarativeLocker`.
+///
+/// This enum represents possible failure reasons for resource locking,
+/// such as attempting to lock an undeclared resource or double-locking.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LockError {
+    NotDeclared,
+    AlreadyLocked,
+    LockFailed,
+}
+
+impl fmt::Display for LockError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LockError::NotDeclared => write!(f, "Resource has not been declared for this thread"),
+            LockError::AlreadyLocked => write!(f, "Resource is already locked"),
+            LockError::LockFailed => write!(f, "Failed to acquire lock on resource"),
+        }
+    }
+}
+
+impl std::error::Error for LockError {}
 
 /// 
 /// A guard that provides access to a locked resource and ensures proper cleanup.
@@ -354,7 +395,7 @@ mod tests {
         let locker = DeclarativeLocker::new(&lock, ResourceType::Bar, 100);
         let result = locker.lock();
         assert!(result.is_err());
-        assert_eq!(result.unwrap_err(), "Not declared");
+        assert_eq!(result.unwrap_err(), LockError::NotDeclared);
     }
 
     #[test]
@@ -366,7 +407,7 @@ mod tests {
         let g1 = locker.lock().unwrap();
         let g2 = locker.lock();
         assert!(g2.is_err());
-        assert_eq!(g2.unwrap_err(), "Already Locked");
+        assert_eq!(g2.unwrap_err(), LockError::AlreadyLocked);
         drop(g1);
 
         // After dropping, should be able to lock again
