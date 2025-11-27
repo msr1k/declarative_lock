@@ -28,7 +28,7 @@ use declarative_locker::{DeclarativeLock, DeclarativeLocker};
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum ResourceType {
     Database,
-    Cache,
+    SomeOtherResource,
 }
 
 let lock = DeclarativeLock::<ResourceType>::new();

@@ -2,5 +2,14 @@
 name = "declarative_lock"
 version = "0.1.0"
 edition = "2024"
+authors = ["msr1k <msr0210@gmail.com>"]
+license = "MIT"
+description = """
+A thread-aware resource locking manager for Rust that enforces declaration-before-locking, guaranteeing deadlock freedom and preventing double-locking by tracking resource usage per thread.
+"""
+repository = "https://github.com/msr1k/declarative_lock"
+documentation = "https://docs.rs/declarative_lock"
+keyword = ["lock", "mutex", "concurrency", "thread", "deadlock", "declarative"]
+readme = "README.md"
 
 [dependencies]
