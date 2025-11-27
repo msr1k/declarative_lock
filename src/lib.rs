@@ -1,12 +1,18 @@
-//! # declarative_locker
+//! # declarative_lock
 //!
 //! This module provides a thread-aware lock manager for declarative resource locking.
 //! It enables threads to explicitly declare which resources they intend to lock, helping to prevent deadlocks
 //! and ensuring safe, coordinated access to shared resources in concurrent environments.
 //!
-//! Resources must be declared before they can be locked. Declarations are tracked per thread and managed via
-//! `DeclarationGuard`, which automatically unregisters resources when dropped. The module also provides
+//! Resources must be declared before they can be locked via [`DeclarativeLock`].
+//! Declarations are tracked per thread and managed via
+//! [`DeclarationGuard`], which automatically unregisters resources when dropped. The module also provides
 //! wrappers for resource locking and guards to ensure proper cleanup and usage tracking.
+//!
+//! In addition to resource declaration and management, this module provides the [`DeclarativeLocker`] type,
+//! which enables safe and controlled locking of declared resources. When a resource is locked, a [`LockGuard`]
+//! is returned, granting access to the resource while ensuring proper cleanup and usage tracking when the guard is dropped.
+//! These wrappers help enforce correct locking discipline and prevent common concurrency issues.
 //!
 //! # Features
 //! - Fine-grained control over resource usage
@@ -25,11 +31,11 @@ use std::fmt;
 /// 
 /// A thread-aware lock manager for declarative resource locking.
 ///
-/// The `DeclarativeLock` struct enables threads to explicitly declare which resources they intend to lock,
+/// The [`DeclarativeLock`] struct enables threads to explicitly declare which resources they intend to lock,
 /// helping to prevent deadlocks and ensuring safe, coordinated access to shared resources.
 /// 
 /// Before a resource can be locked, it must be declared using this lock manager. Declarations are tracked per thread,
-/// and are managed via the `DeclarationGuard`, which automatically unregisters resources when dropped.
+/// and are managed via the [`DeclarationGuard`], which automatically unregisters resources when dropped.
 /// 
 /// This approach provides fine-grained control over resource usage and improves safety in concurrent environments.
 ///
@@ -76,7 +82,7 @@ impl<E: Eq + Hash + Clone + Debug> DeclarativeLock<E> {
     /// Declares one or more resource types for the current thread.
     ///
     /// This method registers the specified resource types as intended for locking by the current thread.
-    /// Resources must be declared before they can be locked. Returns a `DeclarationGuard` that manages
+    /// Resources must be declared before they can be locked. Returns a [`DeclarationGuard`] that manages
     /// the lifetime of the declarations and automatically unregisters them when dropped.
     ///
     /// # Parameters
@@ -119,7 +125,7 @@ impl<E: Eq + Hash + Clone + Debug> DeclarativeLock<E> {
     ///
     /// Checks whether the specified resource type has been declared for the current thread.
     ///
-    /// This method is functionally equivalent to `DeclarationGuard::is_declared`, and returns `true`
+    /// This method is functionally equivalent to [`DeclarationGuard::is_declared`], and returns `true`
     /// if the resource type is registered for the current thread, otherwise returns `false`.
     ///
     /// # Parameters
@@ -134,7 +140,7 @@ impl<E: Eq + Hash + Clone + Debug> DeclarativeLock<E> {
 }
 
 ///
-/// Errors that can occur when declaring resources with `DeclarativeLock`.
+/// Errors that can occur when declaring resources with [`DeclarativeLock`].
 ///
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeclareError {
@@ -151,9 +157,9 @@ impl fmt::Display for DeclareError {
 
 impl std::error::Error for DeclareError {}
 /// 
-/// A guard that represents a successful declaration of resources in the `DeclarativeLock`.
+/// A guard that represents a successful declaration of resources in the [`DeclarativeLock`].
 ///
-/// `DeclarationGuard` ensures that the declared resources remain registered for the lifetime of the guard.
+/// [`DeclarationGuard`] ensures that the declared resources remain registered for the lifetime of the guard.
 /// When dropped, it automatically unregisters the resources for the current thread and notifies other waiting threads.
 ///
 /// # Type Parameters
@@ -195,7 +201,7 @@ impl<E: Eq + Hash + Clone + Debug> Drop for DeclarationGuard<E> {
 ///
 /// A wrapper for managing declarative locking of a resource.
 /// 
-/// `DeclarativeLocker` provides safe access and locking for a resource of type `R`,
+/// [`DeclarativeLocker`] provides safe access and locking for a resource of type `R`,
 /// associated with a resource type identifier `E`. It ensures that resources are only
 /// locked if declared and prevents double locking.
 /// 
@@ -219,7 +225,7 @@ pub struct DeclarativeLocker<E: Eq + Hash + Clone + Debug, R> {
 impl<E: Eq + Hash + Clone + Debug, R> DeclarativeLocker<E, R> {
 
     ///
-    /// Creates a new `DeclarativeLocker` for the specified resource type and resource.
+    /// Creates a new [`DeclarativeLocker`] for the specified resource type and resource.
     /// 
     /// # Arguments
     /// * `locker` - Reference to the core declarative lock manager.
@@ -227,7 +233,7 @@ impl<E: Eq + Hash + Clone + Debug, R> DeclarativeLocker<E, R> {
     /// * `resource` - The resource to be managed and locked.
     /// 
     /// # Returns
-    /// Returns a new instance of `DeclarativeLocker`.
+    /// Returns a new instance of [`DeclarativeLocker`].
     /// 
     /// # Examples
     /// ```ignore
@@ -249,7 +255,7 @@ impl<E: Eq + Hash + Clone + Debug, R> DeclarativeLocker<E, R> {
     /// 
     /// Acquires a lock on the managed resource.
     ///
-    /// This method attempts to lock the underlying resource, returning a `LockGuard` that provides access
+    /// This method attempts to lock the underlying resource, returning a [`LockGuard`] that provides access
     /// to the resource and ensures proper cleanup when dropped.
     ///
     /// # Returns
@@ -300,7 +306,7 @@ impl<E: Eq + Hash + Clone + Debug, R> DeclarativeLocker<E, R> {
     }
 }
 
-/// Errors that can occur when locking a resource with `DeclarativeLocker`.
+/// Errors that can occur when locking a resource with [`DeclarativeLocker`].
 ///
 /// This enum represents possible failure reasons for resource locking,
 /// such as attempting to lock an undeclared resource or double-locking.
@@ -326,7 +332,7 @@ impl std::error::Error for LockError {}
 /// 
 /// A guard that provides access to a locked resource and ensures proper cleanup.
 ///
-/// `LockGuard` wraps a `MutexGuard` for a resource of type `R`, associated with a resource type `E`.
+/// [`LockGuard`] wraps a [`MutexGuard`] for a resource of type `R`, associated with a resource type `E`.
 /// When dropped, it resets the usage counter for the resource type in the core.
 /// 
 /// # Type Parameters
