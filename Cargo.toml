@@ -1,6 +1,6 @@
 [package]
 name = "declarative_lock"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 authors = ["msr1k <msr0210@gmail.com>"]
 license = "MIT"

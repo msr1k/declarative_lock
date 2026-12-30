@@ -124,9 +124,20 @@ let _next = manager.declare(&[3]).unwrap();
 
 ## Changelog
 
-- v0.1.0 (2025/11/27)
+### v0.2.0
 
-    Initial Version
+- Added an opt-in Strict API. A lock guard borrows both the locker and the
+  declaration, so Rust rejects dropping either while the guard is live.
+- Changed implicit declarations to keep all IDs reserved until the last lock
+  is released. Dropping the declaration still prevents new locks immediately.
+  If you previously redeclared while holding a lock, release it first to avoid
+  `DeclareError::AlreadyDeclared`.
+- Fixed a leaked ID when locking a poisoned resource. Other lockers sharing
+  the ID can now acquire it. The poisoned locker still returns `LockFailed`.
+
+### v0.1.0 (2025/11/27)
+
+Initial release.
 
 ## License
 
