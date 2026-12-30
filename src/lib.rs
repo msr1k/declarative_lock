@@ -386,7 +386,7 @@ mod tests {
     use super::*;
     use std::thread;
     use std::sync::mpsc;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     enum ResourceType {
@@ -512,57 +512,40 @@ mod tests {
     }
 
     #[test]
-    fn test_declare_different_resources_in_threads() {
-
-        let start = Instant::now();
-
-        let lock = DeclarativeLock::<ResourceType>::new();
-
-        let lock1 = lock.clone();
-        let handle1 = thread::spawn(move || {
-            let _d1 = lock1.declare(&[ResourceType::Foo]).expect("Thread 1 should declare Foo");
-            thread::sleep(Duration::from_millis(100));
+    fn disjoint_declarations_can_overlap() {
+        run_with_timeout(|| {
+            let lock = DeclarativeLock::new();
+            let foo = lock.declare(&[ResourceType::Foo]).unwrap();
+            thread::scope(|scope| {
+                scope.spawn(|| {
+                    let bar = lock.declare(&[ResourceType::Bar]).unwrap();
+                    assert!(bar.is_declared(&ResourceType::Bar));
+                });
+            });
+            assert!(foo.is_declared(&ResourceType::Foo));
         });
-
-        let lock2 = lock.clone();
-        let handle2 = thread::spawn(move || {
-            let _d2 = lock2.declare(&[ResourceType::Bar]).expect("Thread 2 should declare Bar");
-            thread::sleep(Duration::from_millis(100));
-        });
-
-        handle1.join().expect("Thread 1 panicked");
-        handle2.join().expect("Thread 2 panicked");
-
-        let elapsed = start.elapsed();
-        assert!(elapsed >= Duration::from_millis(100), "Elapsed: {:?}", elapsed);
-        assert!(elapsed <= Duration::from_millis(110), "Elapsed: {:?}", elapsed);
     }
 
     #[test]
-    fn test_declare_same_resources_in_threads() {
+    fn conflicting_declaration_waits_for_release() {
+        run_with_timeout(|| {
+            let lock = DeclarativeLock::new();
+            let (notify, waiting) = mpsc::channel();
+            lock.core.waiting.set(notify).unwrap();
+            let first = lock.declare(&[ResourceType::Foo]).unwrap();
 
-        let start = Instant::now();
-
-        let lock = DeclarativeLock::<ResourceType>::new();
-
-        let lock1 = lock.clone();
-        let handle1 = thread::spawn(move || {
-            let _d1 = lock1.declare(&[ResourceType::Foo]).expect("Thread 1 should declare Foo");
-            thread::sleep(Duration::from_millis(100));
+            thread::scope(|scope| {
+                let second = scope.spawn(|| {
+                    let guard = lock.declare(&[ResourceType::Foo]).unwrap();
+                    assert!(guard.is_declared(&ResourceType::Foo));
+                });
+                let waiter = waiting.recv().unwrap();
+                assert_eq!(waiter, second.thread().id());
+                assert!(!lock.core.declared.lock().unwrap().contains_key(&waiter));
+                drop(first);
+                second.join().unwrap();
+            });
         });
-
-        let lock2 = lock.clone();
-        let handle2 = thread::spawn(move || {
-            let _d2 = lock2.declare(&[ResourceType::Foo]).expect("Thread 2 should declare Bar");
-            thread::sleep(Duration::from_millis(100));
-        });
-
-        handle1.join().expect("Thread 1 panicked");
-        handle2.join().expect("Thread 2 panicked");
-
-        let elapsed = start.elapsed();
-        assert!(elapsed >= Duration::from_millis(200), "Elapsed: {:?}", elapsed);
-        assert!(elapsed <= Duration::from_millis(220), "Elapsed: {:?}", elapsed);
     }
 
     #[test]
@@ -592,52 +575,20 @@ mod tests {
     }
 
     #[test]
-    fn test_multithreaded_declaration_and_locking() {
-        let lock = DeclarativeLock::<ResourceType>::new();
-        let locker = DeclarativeLocker::new(&lock, ResourceType::Bar, 999);
+    fn parent_can_redeclare_after_child_exits() {
+        run_with_timeout(|| {
+            let lock = DeclarativeLock::new();
+            let locker = DeclarativeLocker::new(&lock, ResourceType::Bar, 999);
 
-        let handle = {
-            let lock = lock.clone();
-            let locker = locker.clone();
-            thread::spawn(move || {
-                let guard = lock.declare(&[ResourceType::Bar]).unwrap();
-                let g = locker.lock().unwrap();
-                assert_eq!(*g, 999);
-                drop(g);
-                drop(guard);
-            })
-        };
+            thread::scope(|scope| {
+                scope.spawn(|| {
+                    let _declaration = lock.declare(&[ResourceType::Bar]).unwrap();
+                    *locker.lock().unwrap() += 1;
+                });
+            });
 
-        handle.join().unwrap();
-
-        // After thread exits, declaration should be gone
-        assert!(!lock.is_declared(&ResourceType::Bar));
-    }
-
-    #[test]
-    fn test_declare_conflict_waits() {
-        use std::sync::{Arc, Barrier};
-        let lock = DeclarativeLock::<ResourceType>::new();
-        let barrier = Arc::new(Barrier::new(2));
-
-        let lock1 = lock.clone();
-        let barrier1 = Arc::clone(&barrier);
-        let t1 = thread::spawn(move || {
-            let _guard = lock1.declare(&[ResourceType::Foo]).unwrap();
-            barrier1.wait(); // Let t2 try to declare
-            thread::sleep(Duration::from_millis(200));
-            // guard dropped here
+            let _declaration = lock.declare(&[ResourceType::Bar]).unwrap();
+            assert_eq!(*locker.lock().unwrap(), 1000);
         });
-
-        let lock2 = lock.clone();
-        let barrier2 = Arc::clone(&barrier);
-        let t2 = thread::spawn(move || {
-            barrier2.wait();
-            let guard = lock2.declare(&[ResourceType::Foo]).unwrap();
-            assert!(guard.is_declared(&ResourceType::Foo));
-        });
-
-        t1.join().unwrap();
-        t2.join().unwrap();
     }
 }
