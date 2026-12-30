@@ -165,3 +165,62 @@ fn early_drop_ends_access_but_redeclaration_requires_the_last_unlock() {
     let _next = manager.declare(&[1]).unwrap();
     assert_eq!(*first.lock().unwrap(), 1);
 }
+
+#[test]
+fn guard_remains_unwind_safe_for_ids_with_interior_mutability() {
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    struct Id(std::cell::Cell<u32>);
+
+    impl std::hash::Hash for Id {
+        fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+            self.0.get().hash(state);
+        }
+    }
+
+    fn assert_unwind_safe<T: std::panic::UnwindSafe>() {}
+    assert_unwind_safe::<declarative_lock::LockGuard<'static, Id, ()>>();
+}
+
+#[test]
+fn clone_panics_do_not_poison_the_manager() {
+    thread_local! {
+        static FAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[derive(Debug, Eq, Hash, PartialEq)]
+    struct Id;
+
+    impl Clone for Id {
+        fn clone(&self) -> Self {
+            assert!(!FAIL.get(), "ID clone failed");
+            Id
+        }
+    }
+
+    let manager = DeclarativeLock::new();
+    let locker = DeclarativeLocker::new(&manager, Id, 42);
+    let declaration = manager.declare(&[Id]).unwrap();
+    FAIL.set(true);
+    assert_eq!(*locker.lock().unwrap(), 42);
+    assert_eq!(
+        manager.declare(&[Id]).unwrap_err(),
+        DeclareError::AlreadyDeclared
+    );
+    drop(declaration);
+
+    assert!(std::panic::catch_unwind(|| manager.declare(&[Id])).is_err());
+    FAIL.set(false);
+    let _next = manager.declare(&[Id]).unwrap();
+    assert_eq!(*locker.lock().unwrap(), 42);
+}
+
+#[test]
+fn duplicate_ids_share_a_lock_without_affecting_other_ids() {
+    let manager = DeclarativeLock::new();
+    let first = DeclarativeLocker::new(&manager, 1, ());
+    let second = DeclarativeLocker::new(&manager, 2, ());
+    let _declaration = manager.declare(&[1, 1, 2]).unwrap();
+    let _a = first.lock().unwrap();
+    let _b = second.lock().unwrap();
+    assert_eq!(first.lock().unwrap_err(), LockError::AlreadyLocked);
+}

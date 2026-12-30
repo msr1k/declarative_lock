@@ -99,3 +99,20 @@ fn early_drop_keeps_even_unused_ids_reserved_until_the_last_unlock() {
         });
     });
 }
+
+#[test]
+fn guards_can_release_a_reservation_after_mutex_poisoning() {
+    let manager = Core::new();
+    let resource = Resource::new(&manager, 1, ());
+    let declaration = manager.declare(&[1]).unwrap();
+    let guard = resource.lock().unwrap();
+    let panic = std::panic::catch_unwind(|| {
+        let _entries = manager.declared.lock().unwrap();
+        panic!("lookup failed");
+    });
+    assert!(panic.is_err());
+
+    drop(declaration);
+    drop(guard);
+    assert!(manager.declared.lock().unwrap_err().into_inner().is_empty());
+}
