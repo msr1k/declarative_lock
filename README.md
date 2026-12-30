@@ -101,7 +101,8 @@ A `StrictLockGuard` borrows both the locker and the declaration. Rust rejects
 calls that omit the declaration or pass an implicit API guard. At runtime,
 `lock(&declaration)` returns `LockError::NotDeclared` if the declaration comes
 from another manager or omits the ID. A clone of the same manager is valid.
-Both APIs return `LockError::AlreadyLocked` if a locker already holds the ID.
+Both APIs check the declaration first. With a valid declaration for the ID,
+a second lock attempt returns `LockError::AlreadyLocked`.
 
 ## Safety
 
