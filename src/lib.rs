@@ -31,6 +31,8 @@ pub struct DeclarativeLock<E: Eq + Hash + Clone + Debug> {
 struct Core<E: Eq + Hash + Clone + Debug> {
     declared: Mutex<HashMap<ThreadId, HashSet<E>>>,
     condvar: Condvar,
+    #[cfg(test)]
+    waiting: std::sync::OnceLock<std::sync::mpsc::Sender<ThreadId>>,
     counter: Mutex<HashMap<E, isize>>,
 }
 
@@ -55,6 +57,8 @@ impl<E: Eq + Hash + Clone + Debug> DeclarativeLock<E> {
             core: Arc::new(Core {
                 declared: Mutex::new(HashMap::new()),
                 condvar: Condvar::new(),
+                #[cfg(test)]
+                waiting: std::sync::OnceLock::new(),
                 counter: Mutex::new(HashMap::new()),
             }),
         }
@@ -90,6 +94,11 @@ impl<E: Eq + Hash + Clone + Debug> DeclarativeLock<E> {
         };
 
         while is_declared_by_other_context(&declared) {
+            #[cfg(test)]
+            if let Some(waiting) = self.core.waiting.get() {
+                // Notify under the declaration mutex so a release cannot race ahead of wait.
+                let _ = waiting.send(tid);
+            }
             declared = self.core.condvar.wait(declared).unwrap();
         }
 
@@ -376,6 +385,7 @@ impl<'a, E: Eq + Hash + Clone + Debug, R> Drop for LockGuard<'a, E, R> {
 mod tests {
     use super::*;
     use std::thread;
+    use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -457,6 +467,48 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(result.unwrap_err(), DeclareError::AlreadyDeclared);
         drop(guard1);
+    }
+
+    // Bound blocking declarations and joins without measuring scheduler latency.
+    fn run_with_timeout(test: impl FnOnce() + Send + 'static) {
+        let (done, finished) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            test();
+            let _ = done.send(());
+        });
+        if finished.recv_timeout(Duration::from_secs(10)) == Err(mpsc::RecvTimeoutError::Timeout) {
+            panic!("declaration test did not finish");
+        }
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn waiting_declaration_does_not_reserve_partial_set() {
+        run_with_timeout(|| {
+            use ResourceType::{Bar, Foo};
+            let lock = DeclarativeLock::new();
+            let (notify, waiting) = mpsc::channel();
+            lock.core.waiting.set(notify).unwrap();
+            let first = lock.declare(&[Foo]).unwrap();
+
+            thread::scope(|scope| {
+                let both = scope.spawn(|| {
+                    let guard = lock.declare(&[Bar, Foo]).unwrap();
+                    assert!(guard.is_declared(&Bar));
+                    assert!(guard.is_declared(&Foo));
+                });
+                assert_eq!(waiting.recv().unwrap(), both.thread().id());
+
+                // Bar must remain available while the first thread still holds Foo.
+                scope.spawn(|| {
+                    let bar = lock.declare(&[Bar]).unwrap();
+                    assert!(bar.is_declared(&Bar));
+                }).join().unwrap();
+
+                drop(first);
+                both.join().unwrap();
+            });
+        });
     }
 
     #[test]
