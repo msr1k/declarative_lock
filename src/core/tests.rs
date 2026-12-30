@@ -9,8 +9,10 @@ fn released_ids_are_removed() {
         let _declaration = manager.declare(&[id]).unwrap();
         let locker = Resource::new(&manager, id, ());
         drop(locker.lock().unwrap());
+        let entries = manager.declared.lock().unwrap();
+        assert!(entries[&thread::current().id()].locked.is_empty());
     }
-    assert!(manager.locked.lock().unwrap().is_empty());
+    assert!(manager.declared.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -62,6 +64,38 @@ fn conflicting_declaration_waits_for_release() {
             assert!(!lock.declared.lock().unwrap().contains_key(&waiter));
             drop(first);
             second.join().unwrap();
+        });
+    });
+}
+
+#[test]
+fn early_drop_keeps_even_unused_ids_reserved_until_the_last_unlock() {
+    run_with_timeout(|| {
+        let manager = Core::new();
+        let first = Resource::new(&manager, 1, ());
+        let second = Resource::new(&manager, 2, ());
+        let declaration = manager.declare(&[1, 2, 3]).unwrap();
+        let a = first.lock().unwrap();
+        let b = second.lock().unwrap();
+        drop(declaration);
+        drop(a);
+
+        let (notify, waiting) = mpsc::channel();
+        manager.waiting.set(notify).unwrap();
+        thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _unrelated = manager.declare(&[4]).unwrap();
+                })
+                .join()
+                .unwrap();
+            let waiter = scope.spawn(|| {
+                let next = manager.declare(&[3]).unwrap();
+                assert!(next.is_declared(&3));
+            });
+            assert_eq!(waiting.recv().unwrap(), waiter.thread().id());
+            drop(b);
+            waiter.join().unwrap();
         });
     });
 }

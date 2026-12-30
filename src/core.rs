@@ -9,13 +9,30 @@ use std::thread::ThreadId;
 #[cfg(test)]
 mod tests;
 
+enum Release<'a, E> {
+    Declaration,
+    Lock(&'a E),
+}
+
+#[derive(Debug)]
+struct Entry<E> {
+    reserved: HashSet<E>,
+    locked: HashSet<E>,
+    active: bool,
+}
+
+impl<E: Eq + Hash> Entry<E> {
+    fn is_declared(&self, id: &E) -> bool {
+        self.active && self.reserved.contains(id)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Core<E: Eq + Hash + Clone + Debug> {
-    declared: Mutex<HashMap<ThreadId, HashSet<E>>>,
+    declared: Mutex<HashMap<ThreadId, Entry<E>>>,
     condvar: Condvar,
     #[cfg(test)]
     waiting: std::sync::OnceLock<std::sync::mpsc::Sender<ThreadId>>,
-    locked: Mutex<HashSet<E>>,
 }
 
 impl<E: Eq + Hash + Clone + Debug> Core<E> {
@@ -25,7 +42,6 @@ impl<E: Eq + Hash + Clone + Debug> Core<E> {
             condvar: Condvar::new(),
             #[cfg(test)]
             waiting: std::sync::OnceLock::new(),
-            locked: Mutex::new(HashSet::new()),
         })
     }
 
@@ -40,7 +56,7 @@ impl<E: Eq + Hash + Clone + Debug> Core<E> {
         }
         while resources
             .iter()
-            .any(|id| declared.values().any(|ids| ids.contains(id)))
+            .any(|id| declared.values().any(|entry| entry.reserved.contains(id)))
         {
             #[cfg(test)]
             if let Some(waiting) = self.waiting.get() {
@@ -50,25 +66,49 @@ impl<E: Eq + Hash + Clone + Debug> Core<E> {
             declared = self.condvar.wait(declared).unwrap();
         }
 
-        declared.insert(tid, resources.iter().cloned().collect());
+        declared.insert(
+            tid,
+            Entry {
+                reserved: resources.iter().cloned().collect(),
+                locked: HashSet::new(),
+                active: true,
+            },
+        );
         Ok(Reservation {
             core: self.clone(),
             _not_send_sync: std::marker::PhantomData,
         })
     }
 
-    fn acquire(&self, id: &E) -> Result<(), LockError> {
-        if !self.is_declared(id) {
-            return Err(LockError::NotDeclared);
-        }
-        if !self.locked.lock().unwrap().insert(id.clone()) {
+    fn acquire<'a>(&'a self, id: &'a E) -> Result<LockedId<'a, E>, LockError> {
+        let tid = std::thread::current().id();
+        let mut declared = self.declared.lock().unwrap();
+        let entry = declared
+            .get_mut(&tid)
+            .filter(|entry| entry.is_declared(id))
+            .ok_or(LockError::NotDeclared)?;
+        if !entry.locked.insert(id.clone()) {
             return Err(LockError::AlreadyLocked);
         }
-        Ok(())
+        Ok(LockedId { core: self, id })
     }
 
-    fn release(&self, resource: &E) {
-        self.locked.lock().unwrap().remove(resource);
+    fn release(&self, release: Release<'_, E>) {
+        let tid = std::thread::current().id();
+        let mut declared = self.declared.lock().unwrap();
+        let entry = declared
+            .get_mut(&tid)
+            .expect("guard requires a reservation");
+        match release {
+            Release::Lock(id) => {
+                entry.locked.remove(id);
+            }
+            Release::Declaration => entry.active = false,
+        }
+        if !entry.active && entry.locked.is_empty() {
+            declared.remove(&tid);
+            self.condvar.notify_all();
+        }
     }
 
     pub(crate) fn is_declared(&self, resource: &E) -> bool {
@@ -77,7 +117,7 @@ impl<E: Eq + Hash + Clone + Debug> Core<E> {
             .lock()
             .unwrap()
             .get(&tid)
-            .is_some_and(|set| set.contains(resource))
+            .is_some_and(|entry| entry.is_declared(resource))
     }
 }
 
@@ -95,10 +135,7 @@ impl<E: Eq + Hash + Clone + Debug> Reservation<E> {
 
 impl<E: Eq + Hash + Clone + Debug> Drop for Reservation<E> {
     fn drop(&mut self) {
-        let tid = std::thread::current().id();
-        let mut declared = self.core.declared.lock().unwrap();
-        declared.remove(&tid);
-        self.core.condvar.notify_all();
+        self.core.release(Release::Declaration);
     }
 }
 
@@ -123,24 +160,32 @@ impl<E: Eq + Hash + Clone + Debug, R> Resource<E, R> {
     }
 
     pub(crate) fn lock(&self) -> Result<Held<'_, E, R>, LockError> {
-        self.core.acquire(&self.resource_type)?;
-        let guard = self.resource.lock().map_err(|_| {
-            self.core.release(&self.resource_type);
-            LockError::LockFailed
-        })?;
+        let locked = self.core.acquire(&self.resource_type)?;
+        let guard = self.resource.lock().map_err(|_| LockError::LockFailed)?;
         Ok(Held {
             guard,
-            resource_type: self.resource_type.clone(),
-            core: self.core.clone(),
+            _locked: locked,
         })
     }
 }
 
 #[derive(Debug)]
+struct LockedId<'a, E: Eq + Hash + Clone + Debug> {
+    core: &'a Core<E>,
+    id: &'a E,
+}
+
+impl<E: Eq + Hash + Clone + Debug> Drop for LockedId<'_, E> {
+    fn drop(&mut self) {
+        self.core.release(Release::Lock(self.id));
+    }
+}
+
+#[derive(Debug)]
 pub(crate) struct Held<'a, E: Eq + Hash + Clone + Debug, R> {
+    // Drop the mutex guard before releasing the ID and waking waiters.
     guard: MutexGuard<'a, R>,
-    resource_type: E,
-    core: Arc<Core<E>>,
+    _locked: LockedId<'a, E>,
 }
 
 impl<'a, E: Eq + Hash + Clone + Debug, R> Deref for Held<'a, E, R> {
@@ -153,11 +198,5 @@ impl<'a, E: Eq + Hash + Clone + Debug, R> Deref for Held<'a, E, R> {
 impl<'a, E: Eq + Hash + Clone + Debug, R> DerefMut for Held<'a, E, R> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.guard
-    }
-}
-
-impl<'a, E: Eq + Hash + Clone + Debug, R> Drop for Held<'a, E, R> {
-    fn drop(&mut self) {
-        self.core.release(&self.resource_type);
     }
 }

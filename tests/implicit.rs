@@ -138,3 +138,30 @@ fn parent_can_redeclare_after_child_exits() {
         assert_eq!(*locker.lock().unwrap(), 1000);
     });
 }
+
+#[test]
+fn early_drop_ends_access_but_redeclaration_requires_the_last_unlock() {
+    let manager = DeclarativeLock::new();
+    let first = DeclarativeLocker::new(&manager, 1, 0);
+    let second = DeclarativeLocker::new(&manager, 2, ());
+    let unused = DeclarativeLocker::new(&manager, 3, ());
+    let declaration = manager.declare(&[1, 2, 3]).unwrap();
+    let mut a = first.lock().unwrap();
+    let b = second.lock().unwrap();
+
+    drop(declaration);
+    assert!(!manager.is_declared(&1));
+    assert!(!manager.is_declared(&3));
+    assert_eq!(first.lock().unwrap_err(), LockError::NotDeclared);
+    assert_eq!(unused.lock().unwrap_err(), LockError::NotDeclared);
+    *a += 1;
+    drop(b);
+    assert_eq!(
+        manager.clone().declare(&[4]).unwrap_err(),
+        DeclareError::AlreadyDeclared
+    );
+
+    drop(a);
+    let _next = manager.declare(&[1]).unwrap();
+    assert_eq!(*first.lock().unwrap(), 1);
+}

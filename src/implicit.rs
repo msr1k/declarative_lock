@@ -12,7 +12,7 @@ use std::sync::Arc;
 /// helping to prevent deadlocks and ensuring safe, coordinated access to shared resources.
 ///
 /// Before a resource can be locked, it must be declared using this lock manager. Declarations are tracked per thread,
-/// and are managed via the [`DeclarationGuard`], which automatically unregisters resources when dropped.
+/// and are managed via the [`DeclarationGuard`], which authorizes new locks until dropped.
 ///
 /// This approach provides fine-grained control over resource usage and improves safety in concurrent environments.
 ///
@@ -32,16 +32,14 @@ impl<E: Eq + Hash + Clone + Debug> DeclarativeLock<E> {
     ///
     /// Declares one or more resource types for the current thread.
     ///
-    /// This method registers the specified resource types as intended for locking by the current thread.
-    /// Resources must be declared before they can be locked. Returns a [`DeclarationGuard`] that manages
-    /// the lifetime of the declarations and automatically unregisters them when dropped.
+    /// Waits until all requested IDs are available. Dropping the returned
+    /// [`DeclarationGuard`] ends permission to acquire locks. All IDs remain
+    /// reserved until the declaration and its last lock have been dropped.
     ///
-    /// # Parameters
-    /// - `resources`: An iterator over resource types to declare.
-    ///
-    /// # Returns
-    /// - `DeclarationGuard<E>`: A guard that keeps the resources declared for the current thread.
-    ///
+    /// # Errors
+    /// Returns [`DeclareError::AlreadyDeclared`] if this thread still holds a
+    /// declaration or any lock from a previous declaration on this manager.
+    /// This also applies when the new IDs are disjoint.
     pub fn declare(&self, resources: &[E]) -> Result<DeclarationGuard<E>, DeclareError> {
         self.core.declare(resources).map(DeclarationGuard)
     }
@@ -49,15 +47,8 @@ impl<E: Eq + Hash + Clone + Debug> DeclarativeLock<E> {
     ///
     /// Checks whether the specified resource type has been declared for the current thread.
     ///
-    /// This method is functionally equivalent to [`DeclarationGuard::is_declared`], and returns `true`
-    /// if the resource type is registered for the current thread, otherwise returns `false`.
-    ///
-    /// # Parameters
-    /// - `resource`: The resource type to check.
-    ///
-    /// # Returns
-    /// - `bool`: `true` if declared, `false` otherwise.
-    ///
+    /// Returns `false` after the declaration is dropped, even if an outstanding
+    /// lock still keeps the ID reserved.
     pub fn is_declared(&self, resource: &E) -> bool {
         self.core.is_declared(resource)
     }
@@ -67,7 +58,9 @@ impl<E: Eq + Hash + Clone + Debug> DeclarativeLock<E> {
 /// A guard that represents a successful declaration of resources in the [`DeclarativeLock`].
 ///
 /// [`DeclarationGuard`] ensures that the declared resources remain registered for the lifetime of the guard.
-/// When dropped, it automatically unregisters the resources for the current thread and notifies other waiting threads.
+/// After drop, new lock attempts return [`LockError::NotDeclared`]. Existing
+/// locks remain usable and keep the full set of IDs reserved until the last
+/// lock is released.
 ///
 /// # Type Parameters
 /// - `E`: The resource type identifier. Must implement `Eq`, `Hash`, `Clone`, and `Debug`.

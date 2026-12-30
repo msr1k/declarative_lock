@@ -5,6 +5,8 @@ use std::fmt;
 ///
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeclareError {
+    /// This thread still holds a declaration or locks from a previous declaration.
+    /// Drop the remaining guards before declaring again, even for unrelated IDs.
     AlreadyDeclared,
 }
 
@@ -12,7 +14,10 @@ impl fmt::Display for DeclareError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             DeclareError::AlreadyDeclared => {
-                write!(f, "Resources have already been declared for this thread")
+                write!(
+                    f,
+                    "This thread still holds a declaration or locks from a previous declaration"
+                )
             }
         }
     }

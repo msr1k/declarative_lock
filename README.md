@@ -108,8 +108,35 @@ Both APIs return `LockError::AlreadyLocked` if a locker already holds the ID.
 - Each thread can hold one declaration per manager. Clones share the same manager.
 - Resources cannot be locked unless declared by the current thread.
 - Double-locking and conflicting declarations are prevented at runtime.
-- With the implicit API, keep the declaration alive until you release all locks. The manager checks the declaration when you call `lock()`. Dropping it early lets another thread reserve the ID while the original lock is still held.
 - Separate managers and external waits can still form cycles. The manager does not guarantee a fair waiting order.
+
+### Dropping an implicit declaration before its locks
+
+Dropping the declaration immediately ends permission to acquire new locks.
+Existing locks remain usable. The manager keeps **all IDs in the declaration**
+reserved until the last lock is released, including IDs you never locked.
+Other threads can still declare disjoint IDs.
+
+If `declare()` returns `DeclareError::AlreadyDeclared`, check for a declaration
+or a lock guard still held by this thread on the same manager. Drop the remaining
+guards before declaring again, even if the new IDs are disjoint.
+
+```rust
+use declarative_lock::{DeclarativeLock, DeclarativeLocker, DeclareError, LockError};
+
+let manager = DeclarativeLock::new();
+let counter = DeclarativeLocker::new(&manager, 1, 0);
+let declaration = manager.declare(&[1, 2]).unwrap();
+let mut guard = counter.lock().unwrap();
+drop(declaration);
+
+assert!(!manager.is_declared(&1));
+assert_eq!(counter.lock().unwrap_err(), LockError::NotDeclared);
+assert_eq!(manager.declare(&[3]).unwrap_err(), DeclareError::AlreadyDeclared);
+*guard += 1;
+drop(guard); // Releases the reservations for both 1 and 2.
+let _next = manager.declare(&[3]).unwrap();
+```
 
 ## Changelog
 
