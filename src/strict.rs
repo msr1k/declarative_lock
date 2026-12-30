@@ -1,6 +1,5 @@
-use super::{
-    DeclarationGuard, DeclarativeLock, DeclarativeLocker, DeclareError, LockError, LockGuard,
-};
+use crate::core::{Core, Held, Reservation, Resource};
+use crate::{DeclareError, LockError};
 use std::fmt::Debug;
 use std::hash::Hash;
 use std::ops::{Deref, DerefMut};
@@ -9,12 +8,12 @@ use std::sync::Arc;
 /// A manager whose lockers require an explicit declaration.
 /// Clones share the same reservations.
 #[derive(Clone, Debug)]
-pub struct StrictDeclarativeLock<E: Eq + Hash + Clone + Debug>(DeclarativeLock<E>);
+pub struct StrictDeclarativeLock<E: Eq + Hash + Clone + Debug>(Arc<Core<E>>);
 
 impl<E: Eq + Hash + Clone + Debug> StrictDeclarativeLock<E> {
     /// Creates an independent manager.
     pub fn new() -> Self {
-        Self(DeclarativeLock::new())
+        Self(Core::new())
     }
 
     /// Waits until all IDs are available, then reserves them together.
@@ -40,7 +39,7 @@ impl<E: Eq + Hash + Clone + Debug> Default for StrictDeclarativeLock<E> {
 /// Pass a shared reference to [`StrictDeclarativeLocker::lock`].
 #[derive(Debug)]
 #[must_use]
-pub struct StrictDeclarationGuard<E: Eq + Hash + Clone + Debug>(DeclarationGuard<E>);
+pub struct StrictDeclarationGuard<E: Eq + Hash + Clone + Debug>(Reservation<E>);
 
 impl<E: Eq + Hash + Clone + Debug> StrictDeclarationGuard<E> {
     /// Checks whether this declaration covers the ID.
@@ -51,12 +50,12 @@ impl<E: Eq + Hash + Clone + Debug> StrictDeclarationGuard<E> {
 
 /// A resource that requires a [`StrictDeclarationGuard`] to lock.
 #[derive(Clone, Debug)]
-pub struct StrictDeclarativeLocker<E: Eq + Hash + Clone + Debug, R>(DeclarativeLocker<E, R>);
+pub struct StrictDeclarativeLocker<E: Eq + Hash + Clone + Debug, R>(Resource<E, R>);
 
 impl<E: Eq + Hash + Clone + Debug, R> StrictDeclarativeLocker<E, R> {
     /// Associates a resource with an ID in the given manager.
     pub fn new(manager: &StrictDeclarativeLock<E>, id: E, resource: R) -> Self {
-        Self(DeclarativeLocker::new(&manager.0, id, resource))
+        Self(Resource::new(&manager.0, id, resource))
     }
 
     /// Locks the resource for at most the lifetime of both shared borrows.
@@ -96,7 +95,7 @@ impl<E: Eq + Hash + Clone + Debug, R> StrictDeclarativeLocker<E, R> {
         &'a self,
         declaration: &'a StrictDeclarationGuard<E>,
     ) -> Result<StrictLockGuard<'a, E, R>, LockError> {
-        if !Arc::ptr_eq(&self.0.core, &declaration.0.core) {
+        if !self.0.belongs_to(&declaration.0) {
             return Err(LockError::NotDeclared);
         }
         self.0.lock().map(StrictLockGuard)
@@ -130,7 +129,7 @@ impl<E: Eq + Hash + Clone + Debug, R> StrictDeclarativeLocker<E, R> {
 /// ```
 #[derive(Debug)]
 #[must_use]
-pub struct StrictLockGuard<'a, E: Eq + Hash + Clone + Debug, R>(LockGuard<'a, E, R>);
+pub struct StrictLockGuard<'a, E: Eq + Hash + Clone + Debug, R>(Held<'a, E, R>);
 
 impl<E: Eq + Hash + Clone + Debug, R> Deref for StrictLockGuard<'_, E, R> {
     type Target = R;
