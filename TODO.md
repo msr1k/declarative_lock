@@ -1,34 +1,59 @@
-# TODO
+# TODO: Reservation conflict checks
 
-## 現在の保証と限界
+- [x] Measure how the number of threads holding reservations and the number of requested IDs affect conflict checks.
+- [x] Compare the current scan with a prototype that maps each reserved ID to its owning thread.
+- [ ] Decide whether to adopt the owner index after measuring concurrent requests, time spent waiting for conflicting reservations, and memory use.
 
-同じ管理器（clone を含む）では、要求した識別子をすべて予約できるまで、どれも予約せずに待つ。同一スレッドの追加宣言は拒否する。このため、宣言同士が一部の予約を保持したまま互いの残りを待つ循環が生じない。予約後は任意の順でロックでき、異なる型の資源にも同じ識別子で排他制御を適用できる。
+## Findings
 
-現状の lock() は取得時だけ宣言を確認する。ロックを保持したまま宣言を破棄すると、別スレッドが同じ識別子を宣言できる。そのスレッドのロック取得は AlreadyLocked で失敗する。別の管理器や外部の待機を含む循環、待機順の公平性は保証の対象外。
+The current scan was faster with zero or one thread holding reservations.
+At four threads, the ranges overlapped for every request size. The owner
+index was faster at 16 and 64 threads. With 64 threads and 32 requested IDs,
+it reduced the median time to declare and release from 52.076 µs to 4.170 µs
+(about 12.5× faster).
 
-## 最優先。現行 API の不具合を直す
+When no IDs overlap, [the current check](src/core.rs) searches every thread's
+reservation for each requested ID. With 64 threads and 32 IDs, that takes
+2,048 lookups. The prototype checks a shared `HashMap<ID, ThreadId>` up to
+32 times, but must also update it when reserving and releasing IDs.
 
-- [ ] **取得に失敗した識別子を使用中のまま残さない。** 資源の Mutex が poison されると、lock() は counter を 1 にした後に LockFailed を返し、解除を担う LockGuard が作られない。同じ識別子の別の正常な locker まで使えなくなる。回帰テストでは、失敗後も正常な locker を取得でき、元の locker の再試行は AlreadyLocked ではなく LockFailed になることを確認する。
-- [ ] **解放済みの識別子を counter から削除する。** 現状は値を 0 に戻すため、動的な ID の種類が増えるほど履歴が残る。異なる ID を順次取得・解放した後、使用中のエントリが残らないことを確認する。上の失敗経路も同じ解除処理にまとめる。
+Isolated checks confirmed that the scan dominates at higher thread counts.
+For eight nonconflicting IDs, the median check time rose from 0.273 µs at
+one thread to 13.241 µs at 64 threads. The index took 0.183 µs and 0.211 µs,
+respectively. With one overlapping ID, both checks stopped at the first match,
+so the timing varied with iteration order. These checks ran separately with
+the mutex already held and excluded waiting time.
 
-## 現行の契約をテストと文書で明確にする
+## Declaration and release times
 
-- [ ] **複数資源の一括予約を検証する。** A の予約中に別スレッドが [B, A] を要求し、競合待ちに入ったことをテスト用の通知で確認する。その間も第三のスレッドが B を予約でき、両方の解放後には待機側が一括予約できることを確かめる。
-- [ ] **同じ ID を共有する異なる型の locker を検証する。** 一方を保持中は他方が AlreadyLocked になり、解放後は同じ宣言で他方を取得できることを確認する。
-- [ ] **並行テストで状態を直接確認する。** sleep と経過時間の上限に依存せず、チャネル等で取得と解放を同期する。タイムアウトはハング検出に限る。子スレッド終了後の解除は、親の is_declared() では子の登録を観測できないため、親が同じ ID を再宣言できることで確認する。
-- [ ] README、rustdoc、Cargo.toml の説明に保証範囲を明記する。README の import を declarative_lock に直し、具体的な初期値を使う。現在 ignore の rustdoc 例も修正し、cargo test --doc で使用例を実行する。
-- [ ] Cargo.toml の keyword を keywords に直し、現在の 6 件を [crates.io の上限](https://doc.rust-lang.org/cargo/reference/manifest.html#the-keywords-field)の 5 件以内に絞る。
+Each cell shows the median time per operation in microseconds, with the
+minimum and maximum in parentheses. The timings include index updates.
 
-## [#1](https://github.com/msr1k/declarative_lock/issues/1) 既存 API を維持し、Strict API を追加する
+| Threads holding reservations | Requested IDs | Current scan (µs) | Owner index (µs) |
+|---:|---:|---:|---:|
+| 0 | 1 | 0.379 (0.371–0.403) | 0.456 (0.439–0.481) |
+| 0 | 8 | 0.657 (0.634–0.931) | 1.169 (1.159–1.257) |
+| 0 | 32 | 1.342 (1.318–1.476) | 3.396 (3.372–3.720) |
+| 1 | 1 | 0.432 (0.417–0.462) | 0.497 (0.478–0.519) |
+| 1 | 8 | 0.927 (0.873–1.034) | 1.383 (1.333–1.446) |
+| 1 | 32 | 2.209 (2.117–2.357) | 4.132 (4.075–4.419) |
+| 4 | 1 | 0.497 (0.489–0.595) | 0.482 (0.475–0.515) |
+| 4 | 8 | 1.477 (1.452–1.556) | 1.399 (1.371–1.577) |
+| 4 | 32 | 4.391 (4.321–4.793) | 4.213 (4.054–4.831) |
+| 16 | 1 | 0.787 (0.765–0.828) | 0.483 (0.474–0.488) |
+| 16 | 8 | 3.703 (3.654–3.904) | 1.374 (1.336–1.543) |
+| 16 | 32 | 13.965 (13.291–14.231) | 4.406 (4.169–4.614) |
+| 64 | 1 | 1.977 (1.947–2.029) | 0.480 (0.473–0.508) |
+| 64 | 8 | 13.255 (13.010–14.501) | 1.360 (1.334–1.500) |
+| 64 | 32 | 52.076 (51.194–53.126) | 4.170 (4.038–4.444) |
 
-既存 API ではスレッドごとの宣言を暗黙に参照し、呼び出し先でも `locker.lock()` を使える。Strict API では `locker.lock(&declaration)` と明示し、宣言がロックより長く生きることをコンパイル時に保証する。
+## Benchmark conditions
 
-- [ ] 明示的な宣言を使う型は `StrictDeclarativeLock`、`StrictDeclarativeLocker`、`StrictDeclarationGuard`、`StrictLockGuard` に統一する。
-- [ ] 予約・競合判定・解放の内部実装を共有し、公開 API は独立させる。型変換や内部の locker の公開を通じて、既存 API から Strict の資源を暗黙にロックできる経路を設けない。
-- [ ] Strict のロックガードが locker と宣言を共有借用するようにする。宣言の省略、両 API の宣言ガードの取り違え、ロック保持中の宣言破棄を `compile_fail` で検証する。
-- [ ] 同じ宣言で異なる ID を同時にロックでき、管理器の clone からの宣言も使えることを確認する。別管理器の宣言、未宣言の ID、異なる locker 間での同一 ID の二重取得は実行時に拒否する。
-- [ ] 既存 API のテストがそのまま通ることを確認し、README と rustdoc に両方式の使用例と静的・動的な保証の違いを記載する。
+- Baseline commit `8a6b471`, rustc 1.95.0, `-C opt-level=3`, Darwin x86_64, four logical CPUs.
+- Each holder reserved eight distinct `u64` IDs and waited at a barrier. One other thread repeatedly called `Core::declare` with disjoint IDs and dropped the guard. Thread startup and barrier synchronization were outside the timed region.
+- Nine runs per implementation, alternating which ran first. All benchmark checks passed. The prototype also passed all 36 tests.
 
-## 負荷が問題になったら
-
-- [ ] 宣言中のスレッド数と要求 ID 数を変えて競合判定を計測する。各 ID についてスレッドごとの集合を走査するコストが支配的なら、ID から所有者を引く方式と比較する。
+The prototype duplicates IDs while holding the manager mutex. Before adopting
+it for generic IDs, move user-defined `Clone` calls outside the mutex and
+verify that the index retains every ID until the declaration and its last
+lock have both been dropped.
