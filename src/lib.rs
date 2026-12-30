@@ -56,6 +56,9 @@ struct Core<E: Eq + Hash + Clone + Debug> {
 }
 
 impl<E: Eq + Hash + Clone + Debug> Core<E> {
+    fn release(&self, resource: &E) {
+        self.counter.lock().unwrap().remove(resource);
+    }
 
     fn is_declared(&self, resource: &E) -> bool {
         let tid = std::thread::current().id();
@@ -287,8 +290,7 @@ impl<E: Eq + Hash + Clone + Debug, R> DeclarativeLocker<E, R> {
         // by making sure that the same resource is not locked multiple times at once.
         use std::collections::hash_map::Entry;
         match self.core.counter.lock().unwrap().entry(self.resource_type.clone()) {
-            Entry::Occupied(e) if *e.get() != 0 => return Err(LockError::AlreadyLocked),
-            Entry::Occupied(mut e) => { e.insert(1); },
+            Entry::Occupied(_) => return Err(LockError::AlreadyLocked),
             Entry::Vacant(e) => { e.insert(1); },
         }
 
@@ -298,7 +300,10 @@ impl<E: Eq + Hash + Clone + Debug, R> DeclarativeLocker<E, R> {
         // and ensures proper cleanup when dropped.
         //
         // In general, if all previous checks have passed, lock acquisition should not fail.
-        let guard = self.resource.lock().map_err(|_| LockError::LockFailed)?;
+        let guard = self.resource.lock().map_err(|_| {
+            self.core.release(&self.resource_type);
+            LockError::LockFailed
+        })?;
         Ok(LockGuard {
             guard,
             resource_type: self.resource_type.clone(),
@@ -334,7 +339,7 @@ impl std::error::Error for LockError {}
 /// A guard that provides access to a locked resource and ensures proper cleanup.
 ///
 /// [`LockGuard`] wraps a [`MutexGuard`] for a resource of type `R`, associated with a resource type `E`.
-/// When dropped, it resets the usage counter for the resource type in the core.
+/// When dropped, it removes the resource type from the set of active locks.
 /// 
 /// # Type Parameters
 /// - `E`: The resource type identifier. Must implement `Eq`, `Hash`, `Clone`, and `Debug`.
@@ -363,8 +368,7 @@ impl<'a, E: Eq + Hash + Clone + Debug, R> DerefMut for LockGuard<'a, E, R> {
 
 impl<'a, E: Eq + Hash + Clone + Debug, R> Drop for LockGuard<'a, E, R> {
     fn drop(&mut self) {
-        self.core.counter.lock().unwrap()
-            .insert(self.resource_type.clone(), 0);
+        self.core.release(&self.resource_type);
     }
 }
 
@@ -380,6 +384,33 @@ mod tests {
     enum ResourceType {
         Foo,
         Bar,
+    }
+
+    #[test]
+    fn poisoned_locker_releases_id() {
+        let manager = DeclarativeLock::new();
+        let broken = DeclarativeLocker::new(&manager, 1, 42);
+        let healthy = DeclarativeLocker::new(&manager, 1, "ok");
+        let _declaration = manager.declare(&[1]).unwrap();
+        assert!(std::panic::catch_unwind(|| {
+            let _guard = broken.lock().unwrap();
+            panic!("poison resource");
+        }).is_err());
+
+        assert_eq!(broken.lock().unwrap_err(), LockError::LockFailed);
+        assert_eq!(*healthy.lock().unwrap(), "ok");
+        assert_eq!(broken.lock().unwrap_err(), LockError::LockFailed);
+    }
+
+    #[test]
+    fn released_ids_are_removed() {
+        let manager = DeclarativeLock::new();
+        for id in 0..32 {
+            let _declaration = manager.declare(&[id]).unwrap();
+            let locker = DeclarativeLocker::new(&manager, id, ());
+            drop(locker.lock().unwrap());
+        }
+        assert!(manager.core.counter.lock().unwrap().is_empty());
     }
 
     #[test]
