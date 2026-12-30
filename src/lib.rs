@@ -383,6 +383,33 @@ mod tests {
     }
 
     #[test]
+    fn poisoned_locker_releases_id() {
+        let manager = DeclarativeLock::new();
+        let broken = DeclarativeLocker::new(&manager, 1, 42);
+        let healthy = DeclarativeLocker::new(&manager, 1, "ok");
+        let _declaration = manager.declare(&[1]).unwrap();
+        assert!(std::panic::catch_unwind(|| {
+            let _guard = broken.lock().unwrap();
+            panic!("poison resource");
+        }).is_err());
+
+        assert_eq!(broken.lock().unwrap_err(), LockError::LockFailed);
+        assert_eq!(*healthy.lock().unwrap(), "ok");
+        assert_eq!(broken.lock().unwrap_err(), LockError::LockFailed);
+    }
+
+    #[test]
+    fn released_ids_are_removed() {
+        let manager = DeclarativeLock::new();
+        for id in 0..32 {
+            let _declaration = manager.declare(&[id]).unwrap();
+            let locker = DeclarativeLocker::new(&manager, id, ());
+            drop(locker.lock().unwrap());
+        }
+        assert!(manager.core.counter.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn test_declaration_and_locking() {
         let lock = DeclarativeLock::<ResourceType>::new();
 
