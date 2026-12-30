@@ -44,40 +44,29 @@ fn poisoned_locker_releases_id() {
 
 #[test]
 fn test_declaration_and_locking() {
-    let lock = DeclarativeLock::<ResourceType>::new();
+    let manager = DeclarativeLock::new();
+    let declaration = manager.declare(&[ResourceType::Foo]).unwrap();
+    assert!(declaration.is_declared(&ResourceType::Foo));
+    assert!(manager.is_declared(&ResourceType::Foo));
 
-    // Declare Foo for this thread
-    let guard = lock
-        .declare(&[ResourceType::Foo])
-        .expect("Declaration failed");
-    assert!(guard.is_declared(&ResourceType::Foo));
-    assert!(lock.is_declared(&ResourceType::Foo));
+    let locker = DeclarativeLocker::new(&manager, ResourceType::Foo, 42);
+    assert_eq!(*locker.lock().unwrap(), 42);
+    let mut guard = locker.lock().unwrap();
+    *guard = 100;
+    assert_eq!(*guard, 100);
 
-    // Locker for Foo
-    let locker = DeclarativeLocker::new(&lock, ResourceType::Foo, 42);
-    let lock_guard = locker.lock().expect("Lock failed");
-    assert_eq!(*lock_guard, 42);
-    drop(lock_guard);
-
-    let mut lock_guard = locker.lock().expect("Lock failed");
-    *lock_guard = 100;
-    assert_eq!(*lock_guard, 100);
-
-    // Drop declaration guard, declaration should be removed
-    drop(guard);
-    assert!(!lock.is_declared(&ResourceType::Foo));
+    drop(declaration);
+    assert!(!manager.is_declared(&ResourceType::Foo));
 }
 
 #[test]
 fn test_double_declare_fails() {
-    let lock = DeclarativeLock::<ResourceType>::new();
-    let guard1 = lock
-        .declare(&[ResourceType::Foo])
-        .expect("First declaration should succeed");
-    let result = lock.declare(&[ResourceType::Foo]);
-    assert!(result.is_err());
-    assert_eq!(result.unwrap_err(), DeclareError::AlreadyDeclared);
-    drop(guard1);
+    let manager = DeclarativeLock::new();
+    let _declaration = manager.declare(&[ResourceType::Foo]).unwrap();
+    assert_eq!(
+        manager.declare(&[ResourceType::Foo]).unwrap_err(),
+        DeclareError::AlreadyDeclared
+    );
 }
 
 #[test]
@@ -97,28 +86,21 @@ fn disjoint_declarations_can_overlap() {
 
 #[test]
 fn test_lock_without_declaration_fails() {
-    let lock = DeclarativeLock::<ResourceType>::new();
-    let locker = DeclarativeLocker::new(&lock, ResourceType::Bar, 100);
-    let result = locker.lock();
-    assert!(result.is_err());
-    assert_eq!(result.unwrap_err(), LockError::NotDeclared);
+    let manager = DeclarativeLock::new();
+    let locker = DeclarativeLocker::new(&manager, ResourceType::Bar, 100);
+    assert_eq!(locker.lock().unwrap_err(), LockError::NotDeclared);
 }
 
 #[test]
 fn test_double_lock_fails() {
-    let lock = DeclarativeLock::<ResourceType>::new();
-    let _guard = lock.declare(&[ResourceType::Foo]).unwrap();
-    let locker = DeclarativeLocker::new(&lock, ResourceType::Foo, 1);
+    let manager = DeclarativeLock::new();
+    let _declaration = manager.declare(&[ResourceType::Foo]).unwrap();
+    let locker = DeclarativeLocker::new(&manager, ResourceType::Foo, 1);
 
-    let g1 = locker.lock().unwrap();
-    let g2 = locker.lock();
-    assert!(g2.is_err());
-    assert_eq!(g2.unwrap_err(), LockError::AlreadyLocked);
-    drop(g1);
-
-    // After dropping, should be able to lock again
-    let g3 = locker.lock();
-    assert!(g3.is_ok());
+    let guard = locker.lock().unwrap();
+    assert_eq!(locker.lock().unwrap_err(), LockError::AlreadyLocked);
+    drop(guard);
+    assert!(locker.lock().is_ok());
 }
 
 #[test]

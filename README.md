@@ -1,31 +1,19 @@
 # declarative_lock
 
-A thread-aware resource locking manager for Rust.
+Declare the resource IDs you need together, then lock them in any order.
+If any ID is unavailable, the thread waits without reserving any of the IDs.
+This prevents deadlocks caused by lock acquisition order within one manager.
 
-## Overview
-
-`declarative_lock` enforces **declaration-before-locking** for resources.
-By requiring threads to declare all the resources they intend to lock up front,
-the crate prevents deadlocks caused by lock acquisition order within a single
-manager and detects double-locking at runtime.
-
-## Features
-
-- **Deadlock Prevention by Design**
-  - Threads must declare all resources they will lock before locking begins.
-  - The manager blocks conflicting declarations so that no two threads can hold overlapping declarations simultaneously.
-  - A waiting thread reserves none of the requested resources until all are available. This prevents circular waits even when threads lock resources in different orders.
-  - Double-locking of the same resource in the same thread is detected and prevented.
-
-- **Separation of Resource Identity and Instance**
-  - The crate separates the resource's identifier (used for declaration and locking) from its actual instance.
-  - Multiple resource instances can share the same identifier, even if they have different types.
-  - For example, if a database client and a cache depend on the same underlying resource, you can assign them the same identifier.
-    This lets you manage each instance independently while ensuring mutual exclusion across both lockers.
+- **Implicit API** lets you call `locker.lock()` from any helper on the declaring thread.
+- **Strict API** requires `locker.lock(&declaration)` so Rust checks that
+  the declaration outlives the lock.
 
 ## Examples
 
 ### Sharing an identifier across different types
+
+Give two lockers the same ID to prevent simultaneous access. For example,
+a database client and a cache can share an ID even though their types differ.
 
 ```rust
 use declarative_lock::{DeclarativeLock, DeclarativeLocker, LockError};
@@ -56,8 +44,7 @@ drop(guard);
 
 ### Implicit API with multiple resources
 
-The set of identifiers can depend on runtime input. Helpers on the same thread
-can call `lock()` without receiving the declaration guard.
+The order of the calls to `lock()` can differ from the order of the declared IDs.
 
 ```rust
 use declarative_lock::{DeclarativeLock, DeclarativeLocker};
@@ -78,9 +65,7 @@ The guards drop in reverse order, so the declaration outlives both locks.
 
 ### Strict API with an explicit declaration
 
-Use `StrictDeclarativeLock` when you want the compiler to check that the
-declaration stays alive while you hold a lock. Pass the declaration to each
-helper that locks a resource.
+Pass the declaration to each helper that locks a resource.
 
 ```rust
 use declarative_lock::{StrictDeclarationGuard, StrictDeclarativeLock, StrictDeclarativeLocker};
@@ -107,8 +92,6 @@ a second lock attempt returns `LockError::AlreadyLocked`.
 ## Safety
 
 - Each thread can hold one declaration per manager. Clones share the same manager.
-- Resources cannot be locked unless declared by the current thread.
-- Double-locking and conflicting declarations are prevented at runtime.
 - Separate managers and external waits can still form cycles. The manager does not guarantee a fair waiting order.
 
 ### Dropping an implicit declaration before its locks

@@ -1,8 +1,6 @@
 use std::fmt;
 
-///
-/// Errors that can occur when declaring resources with [`crate::DeclarativeLock`].
-///
+/// Errors when declaring IDs with either API.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeclareError {
     /// This thread still holds a declaration or locks from a previous declaration.
@@ -25,14 +23,14 @@ impl fmt::Display for DeclareError {
 
 impl std::error::Error for DeclareError {}
 
-/// Errors that can occur when locking a resource with [`crate::DeclarativeLocker`].
-///
-/// This enum represents possible failure reasons for resource locking,
-/// such as attempting to lock an undeclared resource or double-locking.
+/// Errors when locking a resource with either API.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LockError {
+    /// This thread lacks a valid declaration for the ID on this manager.
     NotDeclared,
+    /// A locker already holds the declared ID.
     AlreadyLocked,
+    /// The resource mutex is poisoned.
     LockFailed,
 }
 
