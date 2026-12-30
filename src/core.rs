@@ -6,6 +6,9 @@ use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::ThreadId;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Debug)]
 pub(crate) struct Core<E: Eq + Hash + Clone + Debug> {
     declared: Mutex<HashMap<ThreadId, HashSet<E>>>,
@@ -75,21 +78,6 @@ impl<E: Eq + Hash + Clone + Debug> Core<E> {
             .unwrap()
             .get(&tid)
             .is_some_and(|set| set.contains(resource))
-    }
-}
-
-#[cfg(test)]
-impl<E: Eq + Hash + Clone + Debug> Core<E> {
-    pub(crate) fn is_idle(&self) -> bool {
-        self.locked.lock().unwrap().is_empty()
-    }
-
-    pub(crate) fn notify_on_wait(&self, notify: std::sync::mpsc::Sender<ThreadId>) {
-        self.waiting.set(notify).unwrap();
-    }
-
-    pub(crate) fn has_declaration(&self, tid: ThreadId) -> bool {
-        self.declared.lock().unwrap().contains_key(&tid)
     }
 }
 

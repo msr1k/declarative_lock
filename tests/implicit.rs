@@ -1,7 +1,8 @@
-use crate::{DeclarativeLock, DeclarativeLocker, DeclareError, LockError};
-use std::sync::mpsc;
+mod common;
+
+use common::run_with_timeout;
+use declarative_lock::{DeclarativeLock, DeclarativeLocker, DeclareError, LockError};
 use std::thread;
-use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum ResourceType {
@@ -42,17 +43,6 @@ fn poisoned_locker_releases_id() {
 }
 
 #[test]
-fn released_ids_are_removed() {
-    let manager = DeclarativeLock::new();
-    for id in 0..32 {
-        let _declaration = manager.declare(&[id]).unwrap();
-        let locker = DeclarativeLocker::new(&manager, id, ());
-        drop(locker.lock().unwrap());
-    }
-    assert!(manager.core.is_idle());
-}
-
-#[test]
 fn test_declaration_and_locking() {
     let lock = DeclarativeLock::<ResourceType>::new();
 
@@ -67,7 +57,6 @@ fn test_declaration_and_locking() {
     let locker = DeclarativeLocker::new(&lock, ResourceType::Foo, 42);
     let lock_guard = locker.lock().expect("Lock failed");
     assert_eq!(*lock_guard, 42);
-    // Drop lock_guard, counter should reset
     drop(lock_guard);
 
     let mut lock_guard = locker.lock().expect("Lock failed");
@@ -91,51 +80,6 @@ fn test_double_declare_fails() {
     drop(guard1);
 }
 
-// Bound blocking declarations and joins without measuring scheduler latency.
-fn run_with_timeout(test: impl FnOnce() + Send + 'static) {
-    let (done, finished) = mpsc::channel();
-    let worker = thread::spawn(move || {
-        test();
-        let _ = done.send(());
-    });
-    if finished.recv_timeout(Duration::from_secs(10)) == Err(mpsc::RecvTimeoutError::Timeout) {
-        panic!("declaration test did not finish");
-    }
-    worker.join().unwrap();
-}
-
-#[test]
-fn waiting_declaration_does_not_reserve_partial_set() {
-    run_with_timeout(|| {
-        use ResourceType::{Bar, Foo};
-        let lock = DeclarativeLock::new();
-        let (notify, waiting) = mpsc::channel();
-        lock.core.notify_on_wait(notify);
-        let first = lock.declare(&[Foo]).unwrap();
-
-        thread::scope(|scope| {
-            let both = scope.spawn(|| {
-                let guard = lock.declare(&[Bar, Foo]).unwrap();
-                assert!(guard.is_declared(&Bar));
-                assert!(guard.is_declared(&Foo));
-            });
-            assert_eq!(waiting.recv().unwrap(), both.thread().id());
-
-            // Bar must remain available while the first thread still holds Foo.
-            scope
-                .spawn(|| {
-                    let bar = lock.declare(&[Bar]).unwrap();
-                    assert!(bar.is_declared(&Bar));
-                })
-                .join()
-                .unwrap();
-
-            drop(first);
-            both.join().unwrap();
-        });
-    });
-}
-
 #[test]
 fn disjoint_declarations_can_overlap() {
     run_with_timeout(|| {
@@ -148,28 +92,6 @@ fn disjoint_declarations_can_overlap() {
             });
         });
         assert!(foo.is_declared(&ResourceType::Foo));
-    });
-}
-
-#[test]
-fn conflicting_declaration_waits_for_release() {
-    run_with_timeout(|| {
-        let lock = DeclarativeLock::new();
-        let (notify, waiting) = mpsc::channel();
-        lock.core.notify_on_wait(notify);
-        let first = lock.declare(&[ResourceType::Foo]).unwrap();
-
-        thread::scope(|scope| {
-            let second = scope.spawn(|| {
-                let guard = lock.declare(&[ResourceType::Foo]).unwrap();
-                assert!(guard.is_declared(&ResourceType::Foo));
-            });
-            let waiter = waiting.recv().unwrap();
-            assert_eq!(waiter, second.thread().id());
-            assert!(!lock.core.has_declaration(waiter));
-            drop(first);
-            second.join().unwrap();
-        });
     });
 }
 

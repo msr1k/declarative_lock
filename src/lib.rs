@@ -10,3 +10,7 @@ pub use implicit::{DeclarationGuard, DeclarativeLock, DeclarativeLocker, LockGua
 pub use strict::{
     StrictDeclarationGuard, StrictDeclarativeLock, StrictDeclarativeLocker, StrictLockGuard,
 };
+
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod common;

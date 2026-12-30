@@ -5,9 +5,6 @@ use std::hash::Hash;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
-#[cfg(test)]
-mod tests;
-
 ///
 /// A thread-aware lock manager for declarative resource locking.
 ///
