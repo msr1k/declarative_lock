@@ -387,6 +387,19 @@ mod tests {
     }
 
     #[test]
+    fn different_types_share_the_same_lock_id() {
+        let manager = DeclarativeLock::new();
+        let number = DeclarativeLocker::new(&manager, 1, 42);
+        let text = DeclarativeLocker::new(&manager, 1, "ok");
+        let _declaration = manager.declare(&[1]).unwrap();
+
+        let guard = number.lock().unwrap();
+        assert_eq!(text.lock().unwrap_err(), LockError::AlreadyLocked);
+        drop(guard);
+        assert_eq!(*text.lock().unwrap(), "ok");
+    }
+
+    #[test]
     fn poisoned_locker_releases_id() {
         let manager = DeclarativeLock::new();
         let broken = DeclarativeLocker::new(&manager, 1, 42);
