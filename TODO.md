@@ -19,11 +19,15 @@
 - [ ] README、rustdoc、Cargo.toml の説明に保証範囲を明記する。README の import を declarative_lock に直し、具体的な初期値を使う。現在 ignore の rustdoc 例も修正し、cargo test --doc で使用例を実行する。
 - [ ] Cargo.toml の keyword を keywords に直し、現在の 6 件を [crates.io の上限](https://doc.rust-lang.org/cargo/reference/manifest.html#the-keywords-field)の 5 件以内に絞る。
 
-## 次の破壊的変更で宣言の寿命を静的に保証する
+## [#1](https://github.com/msr1k/declarative_lock/issues/1) 既存 API を維持し、Strict API を追加する
 
-- [ ] locker.lock(&declaration) のように宣言を共有借用し、返す LockGuard の寿命を locker と宣言の両方に結び付ける。引数なしの取得経路を廃止し、既存の早期破棄テストを更新する。宣言を渡さない呼び出しと、ロック保持中の宣言破棄がコンパイルに失敗することを compile_fail で確認する。
-- [ ] 同じ宣言で A と B を同時に保持できることを確認する。管理器の同一性、実行時に決まる ID の集合への所属、同じ ID の二重取得は動的に検査する。管理器の clone は受け入れ、同じ ID を宣言した別管理器のガードは拒否する。
-- [ ] README と rustdoc に旧 API からの移行例を載せ、宣言を先に破棄できるという現状の説明を更新する。
+既存 API ではスレッドごとの宣言を暗黙に参照し、呼び出し先でも `locker.lock()` を使える。Strict API では `locker.lock(&declaration)` と明示し、宣言がロックより長く生きることをコンパイル時に保証する。
+
+- [ ] 明示的な宣言を使う型は `StrictDeclarativeLock`、`StrictDeclarativeLocker`、`StrictDeclarationGuard`、`StrictLockGuard` に統一する。
+- [ ] 予約・競合判定・解放の内部実装を共有し、公開 API は独立させる。型変換や内部の locker の公開を通じて、既存 API から Strict の資源を暗黙にロックできる経路を設けない。
+- [ ] Strict のロックガードが locker と宣言を共有借用するようにする。宣言の省略、両 API の宣言ガードの取り違え、ロック保持中の宣言破棄を `compile_fail` で検証する。
+- [ ] 同じ宣言で異なる ID を同時にロックでき、管理器の clone からの宣言も使えることを確認する。別管理器の宣言、未宣言の ID、異なる locker 間での同一 ID の二重取得は実行時に拒否する。
+- [ ] 既存 API のテストがそのまま通ることを確認し、README と rustdoc に両方式の使用例と静的・動的な保証の違いを記載する。
 
 ## 負荷が問題になったら
 
