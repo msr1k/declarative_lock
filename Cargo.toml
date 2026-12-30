@@ -8,6 +8,5 @@ description = "Reserve resource IDs together to prevent lock-order deadlocks wit
 repository = "https://github.com/msr1k/declarative_lock"
 documentation = "https://docs.rs/declarative_lock"
 keywords = ["lock", "mutex", "concurrency", "deadlock", "declarative"]
-readme = "README.md"
 
 [dependencies]
