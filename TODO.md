@@ -14,10 +14,10 @@
 ## 現行の契約をテストと文書で明確にする
 
 - [ ] **複数資源の一括予約を検証する。** A の予約中に別スレッドが [B, A] を要求し、競合待ちに入ったことをテスト用の通知で確認する。その間も第三のスレッドが B を予約でき、両方の解放後には待機側が一括予約できることを確かめる。
-- [ ] **同じ ID を共有する異なる型の locker を検証する。** 一方を保持中は他方が AlreadyLocked になり、解放後は同じ宣言で他方を取得できることを確認する。
+- [x] **同じ ID を共有する異なる型の locker を検証する。** 一方を保持中は他方が AlreadyLocked になり、解放後は同じ宣言で他方を取得できることを確認する。
 - [ ] **並行テストで状態を直接確認する。** sleep と経過時間の上限に依存せず、チャネル等で取得と解放を同期する。タイムアウトはハング検出に限る。子スレッド終了後の解除は、親の is_declared() では子の登録を観測できないため、親が同じ ID を再宣言できることで確認する。
-- [ ] README、rustdoc、Cargo.toml の説明に保証範囲を明記する。README の import を declarative_lock に直し、具体的な初期値を使う。現在 ignore の rustdoc 例も修正し、cargo test --doc で使用例を実行する。
-- [ ] Cargo.toml の keyword を keywords に直し、現在の 6 件を [crates.io の上限](https://doc.rust-lang.org/cargo/reference/manifest.html#the-keywords-field)の 5 件以内に絞る。
+- [x] README、rustdoc、Cargo.toml の説明に保証範囲を明記する。README の import を declarative_lock に直し、具体的な初期値を使う。現在 ignore の rustdoc 例も修正し、cargo test --doc で使用例を実行する。
+- [x] Cargo.toml の keyword を keywords に直し、現在の 6 件を [crates.io の上限](https://doc.rust-lang.org/cargo/reference/manifest.html#the-keywords-field)の 5 件以内に絞る。
 
 ## [#1](https://github.com/msr1k/declarative_lock/issues/1) 既存 API を維持し、Strict API を追加する
 

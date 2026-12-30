@@ -1,25 +1,5 @@
-//! # declarative_lock
-//!
-//! This module provides a thread-aware lock manager for declarative resource locking.
-//! It enables threads to explicitly declare which resources they intend to lock, helping to prevent deadlocks
-//! and ensuring safe, coordinated access to shared resources in concurrent environments.
-//!
-//! Resources must be declared before they can be locked via [`DeclarativeLock`].
-//! Declarations are tracked per thread and managed via
-//! [`DeclarationGuard`], which automatically unregisters resources when dropped. The module also provides
-//! wrappers for resource locking and guards to ensure proper cleanup and usage tracking.
-//!
-//! In addition to resource declaration and management, this module provides the [`DeclarativeLocker`] type,
-//! which enables safe and controlled locking of declared resources. When a resource is locked, a [`LockGuard`]
-//! is returned, granting access to the resource while ensuring proper cleanup and usage tracking when the guard is dropped.
-//! These wrappers help enforce correct locking discipline and prevent common concurrency issues.
-//!
-//! # Features
-//! - Fine-grained control over resource usage
-//! - Deadlock prevention through explicit declarations
-//! - Automatic cleanup of resource declarations
-//! - Safe access to shared resources
-///
+#![doc = include_str!("../README.md")]
+
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, Condvar};
 use std::thread::ThreadId;
@@ -41,7 +21,6 @@ use std::fmt;
 ///
 /// # Type Parameters
 /// - `E`: The resource type identifier. Must implement `Eq`, `Hash`, `Clone`, and `Debug`.
-/// - `R`: The resource to be locked.
 ///
 #[derive(Clone, Debug)]
 pub struct DeclarativeLock<E: Eq + Hash + Clone + Debug> {
@@ -214,9 +193,15 @@ impl<E: Eq + Hash + Clone + Debug> Drop for DeclarationGuard<E> {
 /// - `R`: The resource to be protected by the locker.
 /// 
 /// # Examples
-/// ```ignore
-/// let locker = DeclarativeLocker::new(&declarative_lock, resource_type, resource)?;
-/// let guard = locker.lock()?;
+/// ```rust
+/// use declarative_lock::{DeclarativeLock, DeclarativeLocker, LockError};
+///
+/// let manager = DeclarativeLock::new();
+/// let a = DeclarativeLocker::new(&manager, 1, 42);
+/// let b = DeclarativeLocker::new(&manager, 1, "text");
+/// let _declaration = manager.declare(&[1]).unwrap();
+/// let _guard = a.lock().unwrap();
+/// assert_eq!(b.lock().unwrap_err(), LockError::AlreadyLocked);
 /// ```
 ///
 #[derive(Clone, Debug)]
@@ -240,8 +225,13 @@ impl<E: Eq + Hash + Clone + Debug, R> DeclarativeLocker<E, R> {
     /// Returns a new instance of [`DeclarativeLocker`].
     /// 
     /// # Examples
-    /// ```ignore
-    /// let locker = DeclarativeLocker::new(&core, resource_type, resource);
+    /// ```rust
+    /// use declarative_lock::{DeclarativeLock, DeclarativeLocker};
+    ///
+    /// let manager = DeclarativeLock::new();
+    /// let locker = DeclarativeLocker::new(&manager, "counter", 0);
+    /// let _declaration = manager.declare(&["counter"]).unwrap();
+    /// assert_eq!(*locker.lock().unwrap(), 0);
     /// ```
     ///
     pub fn new(
@@ -266,12 +256,20 @@ impl<E: Eq + Hash + Clone + Debug, R> DeclarativeLocker<E, R> {
     /// Returns `Ok(LockGuard<E, R>)` if the lock is successfully acquired, or an error if locking fails.
     ///
     /// # Errors
-    /// Returns an error if the resource cannot be locked.
+    /// Returns [`LockError::NotDeclared`] if this thread has no declaration for the ID,
+    /// [`LockError::AlreadyLocked`] if the ID is in use, or [`LockError::LockFailed`]
+    /// if the resource mutex is poisoned.
     ///
     /// # Examples
-    /// ```ignore
-    /// let guard = locker.lock()?;
-    /// // Use the locked resource via guard
+    /// ```rust
+    /// use declarative_lock::{DeclarativeLock, DeclarativeLocker, LockError};
+    ///
+    /// let manager = DeclarativeLock::new();
+    /// let locker = DeclarativeLocker::new(&manager, 1, 0);
+    /// assert_eq!(locker.lock().unwrap_err(), LockError::NotDeclared);
+    /// let _declaration = manager.declare(&[1]).unwrap();
+    /// *locker.lock().unwrap() += 1;
+    /// assert_eq!(*locker.lock().unwrap(), 1);
     /// ```
     ///
     pub fn lock(&self) -> Result<LockGuard<'_, E, R>, LockError> {
