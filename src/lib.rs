@@ -1,5 +1,8 @@
 #![doc = include_str!("../README.md")]
 
+mod strict;
+pub use strict::{StrictDeclarationGuard, StrictDeclarativeLock, StrictDeclarativeLocker, StrictLockGuard};
+
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, Condvar};
 use std::thread::ThreadId;

@@ -23,7 +23,7 @@ manager and detects double-locking at runtime.
   - For example, if a database client and a cache depend on the same underlying resource, you can assign them the same identifier.
     This lets you manage each instance independently while ensuring mutual exclusion across both lockers.
 
-## Example
+## Examples
 
 ### Sharing an identifier across different types
 
@@ -54,7 +54,7 @@ drop(cache_guard);
 drop(guard);
 ```
 
-### Locking multiple resources in any order
+### Implicit API with multiple resources
 
 The set of identifiers can depend on runtime input. Helpers on the same thread
 can call `lock()` without receiving the declaration guard.
@@ -76,12 +76,39 @@ assert_eq!(entries.as_slice(), &[90]);
 
 The guards drop in reverse order, so the declaration outlives both locks.
 
+### Strict API with an explicit declaration
+
+Use `StrictDeclarativeLock` when you want the compiler to check that the
+declaration stays alive while you hold a lock. Pass the declaration to each
+helper that locks a resource.
+
+```rust
+use declarative_lock::{StrictDeclarationGuard, StrictDeclarativeLock, StrictDeclarativeLocker};
+
+fn increment(counter: &StrictDeclarativeLocker<u8, u32>, declaration: &StrictDeclarationGuard<u8>) {
+    *counter.lock(declaration).unwrap() += 1;
+}
+
+let manager = StrictDeclarativeLock::new();
+let counter = StrictDeclarativeLocker::new(&manager, 1, 0);
+let declaration = manager.declare(&[1]).unwrap();
+increment(&counter, &declaration);
+let value = counter.lock(&declaration).unwrap();
+assert_eq!(*value, 1);
+```
+
+A `StrictLockGuard` borrows both the locker and the declaration. Rust rejects
+calls that omit the declaration or pass an implicit API guard. At runtime,
+`lock(&declaration)` returns `LockError::NotDeclared` if the declaration comes
+from another manager or omits the ID. A clone of the same manager is valid.
+Both APIs return `LockError::AlreadyLocked` if a locker already holds the ID.
+
 ## Safety
 
 - Each thread can hold one declaration per manager. Clones share the same manager.
 - Resources cannot be locked unless declared by the current thread.
 - Double-locking and conflicting declarations are prevented at runtime.
-- Keep the declaration alive until you release all locks. The manager checks the declaration when you call `lock()`. Dropping it early lets another thread reserve the ID while the original lock is still held.
+- With the implicit API, keep the declaration alive until you release all locks. The manager checks the declaration when you call `lock()`. Dropping it early lets another thread reserve the ID while the original lock is still held.
 - Separate managers and external waits can still form cycles. The manager does not guarantee a fair waiting order.
 
 ## Changelog
